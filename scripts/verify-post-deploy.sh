@@ -318,7 +318,7 @@ check_waf_logging_configuration() {
             matched=$((matched + 1))
             pass "${name}: logs to ${WAF_LOG_GROUP_NAME}"
         else
-            echo "       ${name}: logs to another destination: ${result}"
+            echo "       ${name}: logs to another destination: $(redact "$result")"
         fi
     done <<< "$acls"
 

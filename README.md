@@ -157,6 +157,8 @@ cd cloudformation && ./deploy.sh
      --resources-to-import file://resources-to-import.json \
      --parameters file://parameters.json \
      --capabilities CAPABILITY_NAMED_IAM
+   # parameters.json は、デプロイ済みスタックの実際のパラメータ値と一致させること
+   # (異なると、インポート以外の変更が混ざってチェンジセットが失敗する)
    # 変更内容が Import のみであることを確認してから実行する
    aws cloudformation describe-change-set \
      --stack-name aws-wafv2-fail2ban --change-set-name import-lambda-log-groups
