@@ -113,11 +113,11 @@ variable "enable_user_agent_filtering" {
 variable "lambda_python_runtime" {
   description = "Python runtime version for Lambda functions"
   type        = string
-  default     = "python3.13"
+  default     = "python3.14"
 
   validation {
-    condition     = can(regex("^python3\\.(11|12|13)$", var.lambda_python_runtime))
-    error_message = "Lambda Python runtime must be python3.11, python3.12, or python3.13."
+    condition     = can(regex("^python3\\.(12|13|14|15)$", var.lambda_python_runtime))
+    error_message = "Lambda Python runtime must be python3.12, python3.13, python3.14, or python3.15."
   }
 }
 

@@ -65,11 +65,12 @@ Parameters:
 
   LambdaPythonRuntime:
     Type: String
-    Default: 'python3.13'
+    Default: 'python3.14'
     AllowedValues:
-      - python3.11
       - python3.12
       - python3.13
+      - python3.14
+      - python3.15
     Description: 'Python runtime for Lambda functions'
 
   IpTtlHours:
@@ -502,14 +503,26 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Effect: Allow
+              # ロググループ系アクション: 2027-04-26 以降は Log Group ARN でのみ認可されるため、
+              # 移行期間の互換性として Log Group ARN と Log Stream ARN(:*) の両方を列挙する
+              - Sid: CloudWatchLogsLogGroup
+                Effect: Allow
                 Action:
                   - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
                   - logs:StartQuery
                   - logs:GetQueryResults
-                Resource: !Sub 'arn:aws:logs:*:${AWS::AccountId}:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager:*'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/wafv2/fail2ban'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/wafv2/fail2ban:*'
+              # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+              - Sid: CloudWatchLogsLogStream
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager:*'
               - Effect: Allow
                 Action:
                   - wafv2:GetIPSet
@@ -644,12 +657,20 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Effect: Allow
+              # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
+              - Sid: CloudWatchLogsLogGroup
+                Effect: Allow
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-slack-notifier'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-slack-notifier:*'
+              # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+              - Sid: CloudWatchLogsLogStream
+                Effect: Allow
                 Action:
-                  - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub 'arn:aws:logs:*:${AWS::AccountId}:*'
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-slack-notifier:*'
       Tags:
         - Key: Name
           Value: waf-slack-notifier-role
@@ -733,12 +754,20 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Effect: Allow
+              # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
+              - Sid: CloudWatchLogsLogGroup
+                Effect: Allow
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier:*'
+              # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+              - Sid: CloudWatchLogsLogStream
+                Effect: Allow
                 Action:
-                  - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub 'arn:aws:logs:*:${AWS::AccountId}:*'
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier:*'
 
   TeamsNotifierFunction:
     Type: AWS::Lambda::Function

@@ -106,14 +106,25 @@ resource "aws_iam_role_policy" "lambda_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
       {
+        Sid    = "CloudWatchLogsLogGroup"
+        Effect = "Allow"
+        Action = "logs:CreateLogGroup"
+        Resource = [
+          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-slack-notifier",
+          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-slack-notifier:*"
+        ]
+      },
+      # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+      {
+        Sid    = "CloudWatchLogsLogStream"
         Effect = "Allow"
         Action = [
-          "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:*"
+        Resource = "${local.logs_log_group_arn_prefix}/aws/lambda/waf-slack-notifier:*"
       },
       {
         Sid    = "XRayTracing"
@@ -210,14 +221,25 @@ resource "aws_iam_role_policy" "teams_lambda_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
       {
+        Sid    = "CloudWatchLogsLogGroup"
+        Effect = "Allow"
+        Action = "logs:CreateLogGroup"
+        Resource = [
+          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-teams-notifier",
+          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-teams-notifier:*"
+        ]
+      },
+      # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+      {
+        Sid    = "CloudWatchLogsLogStream"
         Effect = "Allow"
         Action = [
-          "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:*"
+        Resource = "${local.logs_log_group_arn_prefix}/aws/lambda/waf-teams-notifier:*"
       },
       {
         Sid    = "XRayTracing"

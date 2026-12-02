@@ -47,4 +47,4 @@ slack_channel      = "aws_system_notify"
 teams_webhook_url  = "https://outlook.office.com/webhook/YOUR/TEAMS/WEBHOOK"
 
 # Lambda Configuration
-lambda_python_runtime = "python3.13"
+lambda_python_runtime = "python3.14"
