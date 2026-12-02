@@ -28,19 +28,17 @@ resource "aws_iam_role_policy" "ip_manager_lambda_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      # ロググループ系アクション: 2027-04-26 以降は Log Group ARN でのみ認可されるため、
+      # WAFログに対する Logs Insights クエリ: 2027-04-26 以降は Log Group ARN でのみ認可されるため、
       # 移行期間の互換性として Log Group ARN と Log Stream ARN(:*) の両方を列挙する
+      # (ロググループは IaC で先に作成するため、ロググループ作成権限は付与しない)
       {
-        Sid    = "CloudWatchLogsLogGroup"
+        Sid    = "CloudWatchLogsInsightsQuery"
         Effect = "Allow"
         Action = [
-          "logs:CreateLogGroup",
           "logs:StartQuery",
           "logs:GetQueryResults"
         ]
         Resource = [
-          "${local.logs_log_group_arn_prefix}/aws/lambda/fail2ban-ip-manager",
-          "${local.logs_log_group_arn_prefix}/aws/lambda/fail2ban-ip-manager:*",
           "${local.logs_log_group_arn_prefix}${aws_cloudwatch_log_group.waf_log_group.name}",
           "${local.logs_log_group_arn_prefix}${aws_cloudwatch_log_group.waf_log_group.name}:*"
         ]

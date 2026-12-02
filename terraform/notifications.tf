@@ -120,16 +120,7 @@ resource "aws_iam_role_policy" "lambda_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
-      {
-        Sid    = "CloudWatchLogsLogGroup"
-        Effect = "Allow"
-        Action = "logs:CreateLogGroup"
-        Resource = [
-          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-slack-notifier",
-          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-slack-notifier:*"
-        ]
-      },
+      # ロググループは IaC で先に作成するため、ロググループ作成権限は付与しない
       # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
       {
         Sid    = "CloudWatchLogsLogStream"
@@ -249,16 +240,7 @@ resource "aws_iam_role_policy" "teams_lambda_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
-      {
-        Sid    = "CloudWatchLogsLogGroup"
-        Effect = "Allow"
-        Action = "logs:CreateLogGroup"
-        Resource = [
-          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-teams-notifier",
-          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-teams-notifier:*"
-        ]
-      },
+      # ロググループは IaC で先に作成するため、ロググループ作成権限は付与しない
       # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
       {
         Sid    = "CloudWatchLogsLogStream"

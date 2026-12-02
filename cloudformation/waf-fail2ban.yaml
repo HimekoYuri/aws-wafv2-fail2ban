@@ -504,17 +504,15 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # ロググループ系アクション: 2027-04-26 以降は Log Group ARN でのみ認可されるため、
+              # WAFログに対する Logs Insights クエリ: 2027-04-26 以降は Log Group ARN でのみ認可されるため、
               # 移行期間の互換性として Log Group ARN と Log Stream ARN(:*) の両方を列挙する
-              - Sid: CloudWatchLogsLogGroup
+              # (ロググループは IaC で先に作成するため、ロググループ作成権限は付与しない)
+              - Sid: CloudWatchLogsInsightsQuery
                 Effect: Allow
                 Action:
-                  - logs:CreateLogGroup
                   - logs:StartQuery
                   - logs:GetQueryResults
                 Resource:
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager'
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager:*'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WAFLogGroup}'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WAFLogGroup}:*'
               # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
@@ -670,13 +668,7 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
-              - Sid: CloudWatchLogsLogGroup
-                Effect: Allow
-                Action: logs:CreateLogGroup
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-slack-notifier'
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-slack-notifier:*'
+              # ロググループは IaC で先に作成するため、ロググループ作成権限は付与しない
               # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
               - Sid: CloudWatchLogsLogStream
                 Effect: Allow
@@ -778,13 +770,7 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
-              - Sid: CloudWatchLogsLogGroup
-                Effect: Allow
-                Action: logs:CreateLogGroup
-                Resource:
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier'
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier:*'
+              # ロググループは IaC で先に作成するため、ロググループ作成権限は付与しない
               # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
               - Sid: CloudWatchLogsLogStream
                 Effect: Allow

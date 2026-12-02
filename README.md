@@ -17,13 +17,15 @@ AWS WAFv2を使用してfail2banのような機能を実現し、CloudFront + S3
 - IAM (CloudWatch Logs) の最小権限化
   - 従来の `arn:aws:logs:*:ACCOUNT:*` を廃止し、パーティション・リージョン・アカウント・ロググループ名を特定したARNに限定
   - 対象: 各Lambda自身のロググループ (`/aws/lambda/fail2ban-ip-manager`, `/aws/lambda/waf-slack-notifier`, `/aws/lambda/waf-teams-notifier`)、および IP Manager のクエリ対象 `aws-waf-logs-fail2ban`
+  - 各Lambda自身のロググループに対しては `logs:CreateLogStream` / `logs:PutLogEvents` のみを許可。ロググループは IaC で先に作成するため、`logs:CreateLogGroup` は3つの Lambda 実行ロールすべてから削除しました (ロググループ削除時に保持期間なし(無期限)で自動再作成される副作用も防止)
+  - IP Manager の `logs:StartQuery` / `logs:GetQueryResults` は WAF ロググループ `aws-waf-logs-fail2ban` のみを対象 (Sid: `CloudWatchLogsInsightsQuery`)
 - WAFログ用ロググループ名を AWS WAF の命名規則 (`aws-waf-logs-` で始まる) に合わせて `aws-waf-logs-fail2ban` に変更
   - IP Manager Lambda はクエリ対象ロググループ名を環境変数 `WAF_LOG_GROUP_NAME` から取得 (未設定時のデフォルトは `aws-waf-logs-fail2ban`)
 - Lambda のロググループ (`/aws/lambda/...`) を IaC 管理に。これまで保持期間が無期限だった通知 Lambda (Slack/Teams) と、CloudFormation の IP Manager は 30 日に設定。既存の設定(WAFログ 30 日、Terraform の IP Manager 14 日)は変更なし
   - Lambda が初回実行時に「無期限保持」のロググループを自動作成しないよう、ロググループを Lambda より先に作成 (Terraform: `depends_on` / CloudFormation: `DependsOn`)
 - **2027-04-26 の CloudWatch Logs 認可変更への対応**
-  - 2027-04-26 以降、ロググループ系アクション (`logs:CreateLogGroup`, `logs:StartQuery`, `logs:GetQueryResults` 等) は Log Group ARN (`...:log-group:NAME`) でのみ認可され、Log Stream ARN (`...:log-group:NAME:*`) では認可されなくなります
-  - ロググループ系アクションのステートメントには、移行期間の互換性のため `log-group:NAME` と `log-group:NAME:*` の両方を列挙しています
+  - 2027-04-26 以降、ロググループ系アクション (`logs:StartQuery`, `logs:GetQueryResults` 等) は Log Group ARN (`...:log-group:NAME`) でのみ認可され、Log Stream ARN (`...:log-group:NAME:*`) では認可されなくなります
+  - 本構成で該当するのは IP Manager の WAF ログに対する Logs Insights クエリ (`logs:StartQuery` / `logs:GetQueryResults`) のみです。このステートメントには、移行期間の互換性のため `log-group:aws-waf-logs-fail2ban` と `log-group:aws-waf-logs-fail2ban:*` の両方を列挙しています
   - `logs:CreateLogStream` / `logs:PutLogEvents` は従来どおり Log Stream スコープ (`log-group:NAME:*`) の別ステートメントに分離しています
 
 ### 移行時の注意 (python3.11 の削除)
@@ -51,7 +53,121 @@ terraform import 'aws_cloudwatch_log_group.slack_notifier_logs[0]' /aws/lambda/w
 terraform import 'aws_cloudwatch_log_group.teams_notifier_logs[0]' /aws/lambda/waf-teams-notifier
 ```
 
-- CloudFormation でも同名のロググループが既に存在するとスタック更新が失敗します。既存ロググループを削除するか、[リソースのインポート](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/resource-import.html) でスタックに取り込んでください
+- **`logs:CreateLogGroup` を Lambda 実行ロールから削除しました。ロググループが無い状態では Lambda はログを出力できないため、ロググループは必ず IaC (Terraform / CloudFormation) で作成してください**。手動でロググループを削除した場合は、`terraform apply` / スタック更新で再作成してください
+
+#### CloudFormation で既存ロググループと衝突する場合
+
+CloudFormation でも同名のロググループが既に存在するとスタック更新が失敗します (`... already exists`)。以下のいずれかで対応してください。コマンド例のスタック名 `aws-wafv2-fail2ban` は `cloudformation/deploy.sh` の既定値です。
+
+**案A: 既存ログが不要 (または退避済み) の場合 — 削除してからスタック更新**
+
+```bash
+# (任意) 事前に S3 へエクスポートして退避する
+#   - 出力先バケットは同一リージョンで、logs.amazonaws.com からの書き込みを許可するバケットポリシーが必要です
+#   - エクスポートタスクは同時実行数に制限があります。完了を待ってから次を実行してください
+aws logs create-export-task \
+  --task-name export-fail2ban-ip-manager \
+  --log-group-name /aws/lambda/fail2ban-ip-manager \
+  --from 0 \
+  --to "$(($(date +%s) * 1000))" \
+  --destination <エクスポート先S3バケット名> \
+  --destination-prefix lambda-logs/fail2ban-ip-manager
+aws logs describe-export-tasks --task-id <上記で返された taskId>
+
+# 既存ロググループを削除 (衝突しているものだけ。ログは復元できません)
+aws logs delete-log-group --log-group-name /aws/lambda/fail2ban-ip-manager
+aws logs delete-log-group --log-group-name /aws/lambda/waf-slack-notifier
+aws logs delete-log-group --log-group-name /aws/lambda/waf-teams-notifier
+
+# スタック更新
+cd cloudformation && ./deploy.sh
+```
+
+> 削除からスタック更新完了までの間に Lambda が実行されると、そのログは出力されません (`logs:CreateLogGroup` を付与していないため自動作成もされません)。
+
+**案B: 既存ログを残す場合 — リソースインポートでスタックに取り込む**
+
+`AWS::Logs::LogGroup` はリソースインポートに対応しています。ただし、以下の制約があります (詳細は AWS 公式ドキュメント [リソースのインポート](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/resource-import.html) / [既存リソースのインポート](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/resource-import-existing-stack.html) を確認してください)。
+
+- インポート対象リソースには、テンプレートで `DeletionPolicy` の指定が必要です
+- インポート用チェンジセット (`--change-set-type IMPORT`) には、インポート対象リソース以外の変更 (Lambda・IAM ロール・WAF ロググループ名の変更など) を含められません
+
+そのため、「1. インポート専用テンプレートでインポート → 2. 通常のテンプレートで update-stack」の順で実施します。
+
+1. インポート専用テンプレートを作成し、インポートを実行する
+
+   - **現在デプロイ済みのテンプレート** (今回の変更前のもの) をベースに、インポート対象のロググループリソースだけを追加します。それ以外のリソースは変更しないでください
+   - 追加するロググループには `DeletionPolicy: Retain` を指定します。プロパティは既存リソースの実際の状態に合わせて `LogGroupName` のみとし、`RetentionInDays` / `Tags` は手順2で反映します (インポート時のテンプレートに含めると、手順2で差分にならず保持期間が設定されない可能性があるため)
+   - Slack/Teams は、Webhook を設定していて既存ロググループがある場合のみ追加します (`Condition: HasSlackWebhook` / `HasTeamsWebhook` も付けてください)
+
+   ```bash
+   # 現在のテンプレートを取得して import-template.yaml のベースにする (以降 cloudformation ディレクトリで実行)
+   cd cloudformation
+   aws cloudformation get-template \
+     --stack-name aws-wafv2-fail2ban \
+     --template-stage Original \
+     --query TemplateBody --output text > import-template.yaml
+   ```
+
+   `import-template.yaml` の `Resources:` に追加する例:
+
+   ```yaml
+     IPManagerLogGroup:
+       Type: AWS::Logs::LogGroup
+       DeletionPolicy: Retain
+       Properties:
+         LogGroupName: /aws/lambda/fail2ban-ip-manager
+   ```
+
+   `resources-to-import.json` の例 (既存のものだけ列挙してください):
+
+   ```json
+   [
+     {
+       "ResourceType": "AWS::Logs::LogGroup",
+       "LogicalResourceId": "IPManagerLogGroup",
+       "ResourceIdentifier": { "LogGroupName": "/aws/lambda/fail2ban-ip-manager" }
+     },
+     {
+       "ResourceType": "AWS::Logs::LogGroup",
+       "LogicalResourceId": "SlackNotifierLogGroup",
+       "ResourceIdentifier": { "LogGroupName": "/aws/lambda/waf-slack-notifier" }
+     },
+     {
+       "ResourceType": "AWS::Logs::LogGroup",
+       "LogicalResourceId": "TeamsNotifierLogGroup",
+       "ResourceIdentifier": { "LogGroupName": "/aws/lambda/waf-teams-notifier" }
+     }
+   ]
+   ```
+
+   ```bash
+   aws cloudformation create-change-set \
+     --stack-name aws-wafv2-fail2ban \
+     --change-set-name import-lambda-log-groups \
+     --change-set-type IMPORT \
+     --template-body file://import-template.yaml \
+     --resources-to-import file://resources-to-import.json \
+     --parameters file://parameters.json \
+     --capabilities CAPABILITY_NAMED_IAM
+   # 変更内容が Import のみであることを確認してから実行する
+   aws cloudformation describe-change-set \
+     --stack-name aws-wafv2-fail2ban --change-set-name import-lambda-log-groups
+   aws cloudformation execute-change-set \
+     --stack-name aws-wafv2-fail2ban --change-set-name import-lambda-log-groups
+   aws cloudformation wait stack-import-complete --stack-name aws-wafv2-fail2ban
+   ```
+
+2. 通常のテンプレート (`cloudformation/waf-fail2ban.yaml`) でスタックを更新する
+
+   ```bash
+   ./deploy.sh   # cloudformation ディレクトリで実行。内部で update-stack を実行
+   ```
+
+   - この更新で `RetentionInDays` / `Tags`、IAM ポリシー、Lambda などの変更が反映されます
+   - 通常のテンプレートのロググループには `DeletionPolicy` を指定していないため、更新後は既定の動作 (スタック削除時にロググループも削除) になります。ログを残したい場合はテンプレート側で `DeletionPolicy: Retain` を検討してください
+
+- WAF ロググループ (`aws-waf-logs-fail2ban`) は名称変更により新規作成されるため、インポートは不要です
 
 ## 2026年4月 最新化内容
 
@@ -136,6 +252,28 @@ make apply
 cd cloudformation
 ./deploy.sh
 ```
+
+## デプロイ後の確認
+
+デプロイ後に、実環境の設定を **読み取り専用** で確認するスクリプトを用意しています (リソースの作成・変更・削除は行いません)。
+
+```bash
+# 既定リージョンは us-east-1。AWS_PROFILE は任意
+AWS_REGION=us-east-1 AWS_PROFILE=<プロファイル名> make verify
+# または
+AWS_REGION=us-east-1 ./scripts/verify-post-deploy.sh
+```
+
+確認内容 (各項目を PASS / FAIL / SKIP で表示し、FAIL が1件でもあれば終了コード 1):
+
+1. WAF ロググループ `aws-waf-logs-fail2ban` の存在と保持期間 (`retentionInDays`)
+2. IP Manager Lambda (`fail2ban-ip-manager`) の環境変数 `WAF_LOG_GROUP_NAME` が `aws-waf-logs-fail2ban` であること (他の環境変数の値は取得・表示しません)
+3. IP Manager の実行ロールで `logs:StartQuery` / `logs:GetQueryResults` が、WAF ロググループの Log Group ARN (`...:log-group:aws-waf-logs-fail2ban`、`:*` なし) に対して `allowed` になること (`aws iam simulate-principal-policy`)
+4. Lambda ロググループ (`/aws/lambda/fail2ban-ip-manager`, `/aws/lambda/waf-slack-notifier`, `/aws/lambda/waf-teams-notifier`) の存在と保持期間。Slack/Teams は存在しなければ SKIP (未デプロイ扱い)
+5. 名前に `fail2ban` を含む Web ACL (CLOUDFRONT スコープ) の Logging Configuration の出力先が `aws-waf-logs-fail2ban` であること (Web ACL が見つからなければ SKIP)
+
+- 実行には `sts:GetCallerIdentity`, `logs:DescribeLogGroups`, `lambda:GetFunctionConfiguration`, `iam:SimulatePrincipalPolicy`, `wafv2:ListWebACLs`, `wafv2:GetLoggingConfiguration` の読み取り権限が必要です
+- 2027-04-26 の認可変更後も `logs:StartQuery` が通るかは、項目3の simulate で事前に確認できます。実際のクエリ実行は、WAF ログが出力されてから CloudWatch Logs Insights (または IP Manager Lambda の実行ログ) で確認してください
 
 ## 設定項目
 
