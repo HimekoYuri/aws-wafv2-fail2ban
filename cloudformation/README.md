@@ -67,7 +67,7 @@ aws cloudformation deploy \
 - Logging Configuration
 
 ### 監視・通知
-- CloudWatch Log Group
+- CloudWatch Log Group (WAFログ: `aws-waf-logs-fail2ban`、各Lambda: `/aws/lambda/<関数名>` 保持期間90日、WAFログも90日)
 - CloudWatch Alarms (3つ)
 - SNS Topic
 - Lambda Function (Slack通知用)

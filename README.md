@@ -16,7 +16,11 @@ AWS WAFv2を使用してfail2banのような機能を実現し、CloudFront + S3
   - パーティション取得用に `data.aws_partition.current` を追加
 - IAM (CloudWatch Logs) の最小権限化
   - 従来の `arn:aws:logs:*:ACCOUNT:*` を廃止し、パーティション・リージョン・アカウント・ロググループ名を特定したARNに限定
-  - 対象: 各Lambda自身のロググループ (`/aws/lambda/fail2ban-ip-manager`, `/aws/lambda/waf-slack-notifier`, `/aws/lambda/waf-teams-notifier`)、および IP Manager のクエリ対象 `/aws/wafv2/fail2ban`
+  - 対象: 各Lambda自身のロググループ (`/aws/lambda/fail2ban-ip-manager`, `/aws/lambda/waf-slack-notifier`, `/aws/lambda/waf-teams-notifier`)、および IP Manager のクエリ対象 `aws-waf-logs-fail2ban`
+- WAFログ用ロググループ名を AWS WAF の命名規則 (`aws-waf-logs-` で始まる) に合わせて `aws-waf-logs-fail2ban` に変更
+  - IP Manager Lambda はクエリ対象ロググループ名を環境変数 `WAF_LOG_GROUP_NAME` から取得 (未設定時のデフォルトは `aws-waf-logs-fail2ban`)
+- 各Lambdaのロググループ (`/aws/lambda/...`) を IaC 管理とし、保持期間を 90 日(3か月)に設定。WAFログ用ロググループも 30 日から 90 日に変更
+  - Lambda が初回実行時に「無期限保持」のロググループを自動作成しないよう、ロググループを Lambda より先に作成 (Terraform: `depends_on` / CloudFormation: `DependsOn`)
 - **2027-04-26 の CloudWatch Logs 認可変更への対応**
   - 2027-04-26 以降、ロググループ系アクション (`logs:CreateLogGroup`, `logs:StartQuery`, `logs:GetQueryResults` 等) は Log Group ARN (`...:log-group:NAME`) でのみ認可され、Log Stream ARN (`...:log-group:NAME:*`) では認可されなくなります
   - ロググループ系アクションのステートメントには、移行期間の互換性のため `log-group:NAME` と `log-group:NAME:*` の両方を列挙しています
@@ -27,6 +31,27 @@ AWS WAFv2を使用してfail2banのような機能を実現し、CloudFront + S3
 - `python3.11` は Amazon Linux 2 ベースで 2027-06-30 に非推奨となるため、許可値から削除しました
 - `terraform.tfvars` や CloudFormation の `parameters.json` で `python3.11` を指定している場合、Terraform の validation / CloudFormation の `AllowedValues` でエラーになります。`python3.14` (推奨) などに変更してからデプロイしてください
 - ランタイム変更時は Lambda 関数の更新が発生します。事前に `terraform plan` / 変更セットで差分を確認してください
+
+### 移行時の注意 (WAFログ用ロググループ名の変更)
+
+- WAFログ用ロググループ名を旧名称 `/aws/wafv2/fail2ban` から `aws-waf-logs-fail2ban` に変更したため、デプロイ時にロググループが**置換 (削除→再作成)** されます
+- **旧ロググループ内の既存ログは新ロググループへ移行されません**。保管が必要な場合は、デプロイ前に S3 へのエクスポート (`aws logs create-export-task`) 等で退避してください
+- 置換後、WAF ログの出力先も新ロググループに切り替わります
+
+### 移行時の注意 (Lambda ロググループの IaC 管理化)
+
+- Lambda が過去の実行時にロググループ (`/aws/lambda/fail2ban-ip-manager`, `/aws/lambda/waf-slack-notifier`, `/aws/lambda/waf-teams-notifier`) を自動作成済みの環境では、`terraform apply` 時に `ResourceAlreadyExistsException` (already exists) エラーになる場合があります
+- その場合は、既存ロググループを Terraform の管理下に取り込んでから `terraform plan` / `terraform apply` を実行してください
+
+```bash
+cd terraform
+# 既に存在するロググループのみ実行してください
+terraform import aws_cloudwatch_log_group.ip_manager_logs /aws/lambda/fail2ban-ip-manager
+terraform import 'aws_cloudwatch_log_group.slack_notifier_logs[0]' /aws/lambda/waf-slack-notifier
+terraform import 'aws_cloudwatch_log_group.teams_notifier_logs[0]' /aws/lambda/waf-teams-notifier
+```
+
+- CloudFormation でも同名のロググループが既に存在するとスタック更新が失敗します。既存ロググループを削除するか、[リソースのインポート](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/resource-import.html) でスタックに取り込んでください
 
 ## 2026年4月 最新化内容
 

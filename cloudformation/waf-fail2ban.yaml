@@ -434,11 +434,12 @@ Resources:
           Value: aws-wafv2-fail2ban
 
   # --- Logging ---
+  # AWS WAF の出力先ロググループ名は "aws-waf-logs-" で始まる必要がある
   WAFLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: /aws/wafv2/fail2ban
-      RetentionInDays: 30
+      LogGroupName: aws-waf-logs-fail2ban
+      RetentionInDays: 90
       Tags:
         - Key: Name
           Value: fail2ban-waf-logs
@@ -514,8 +515,8 @@ Resources:
                 Resource:
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager'
                   - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager:*'
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/wafv2/fail2ban'
-                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/wafv2/fail2ban:*'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WAFLogGroup}'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WAFLogGroup}:*'
               # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
               - Sid: CloudWatchLogsLogStream
                 Effect: Allow
@@ -539,8 +540,19 @@ Resources:
         - Key: Name
           Value: fail2ban-ip-manager-role
 
+  # Lambda による無期限保持ロググループの自動作成を防ぐため、IaC で先に作成する
+  IPManagerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/fail2ban-ip-manager
+      RetentionInDays: 90
+      Tags:
+        - Key: Name
+          Value: fail2ban-ip-manager-logs
+
   IPManagerFunction:
     Type: AWS::Lambda::Function
+    DependsOn: IPManagerLogGroup
     Properties:
       FunctionName: fail2ban-ip-manager
       Runtime: !Ref LambdaPythonRuntime
@@ -555,6 +567,7 @@ Resources:
           REPEAT_OFFENDERS_IP_SET_NAME: fail2ban-repeat-offenders
           HEAVY_OFFENDERS_IP_SET_NAME: fail2ban-heavy-offenders
           IP_TTL_HOURS: !Ref IpTtlHours
+          WAF_LOG_GROUP_NAME: !Ref WAFLogGroup
       Code:
         ZipFile: |
           import json, os, time, logging, boto3
@@ -567,7 +580,7 @@ Resources:
           logs_client = boto3.client("logs")
 
           SCOPE = "CLOUDFRONT"
-          LOG_GROUP = "/aws/wafv2/fail2ban"
+          LOG_GROUP = os.environ.get("WAF_LOG_GROUP_NAME", "aws-waf-logs-fail2ban")
 
           def handler(event, context):
               for record in event.get("Records", []):
@@ -675,9 +688,20 @@ Resources:
         - Key: Name
           Value: waf-slack-notifier-role
 
+  SlackNotifierLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasSlackWebhook
+    Properties:
+      LogGroupName: /aws/lambda/waf-slack-notifier
+      RetentionInDays: 90
+      Tags:
+        - Key: Name
+          Value: waf-slack-notifier-logs
+
   SlackNotifierFunction:
     Type: AWS::Lambda::Function
     Condition: HasSlackWebhook
+    DependsOn: SlackNotifierLogGroup
     Properties:
       FunctionName: waf-slack-notifier
       Runtime: !Ref LambdaPythonRuntime
@@ -769,9 +793,20 @@ Resources:
                   - logs:PutLogEvents
                 Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier:*'
 
+  TeamsNotifierLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasTeamsWebhook
+    Properties:
+      LogGroupName: /aws/lambda/waf-teams-notifier
+      RetentionInDays: 90
+      Tags:
+        - Key: Name
+          Value: waf-teams-notifier-logs
+
   TeamsNotifierFunction:
     Type: AWS::Lambda::Function
     Condition: HasTeamsWebhook
+    DependsOn: TeamsNotifierLogGroup
     Properties:
       FunctionName: waf-teams-notifier
       Runtime: !Ref LambdaPythonRuntime

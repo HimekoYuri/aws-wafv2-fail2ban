@@ -41,8 +41,8 @@ resource "aws_iam_role_policy" "ip_manager_lambda_policy" {
         Resource = [
           "${local.logs_log_group_arn_prefix}/aws/lambda/fail2ban-ip-manager",
           "${local.logs_log_group_arn_prefix}/aws/lambda/fail2ban-ip-manager:*",
-          "${local.logs_log_group_arn_prefix}/aws/wafv2/fail2ban",
-          "${local.logs_log_group_arn_prefix}/aws/wafv2/fail2ban:*"
+          "${local.logs_log_group_arn_prefix}${aws_cloudwatch_log_group.waf_log_group.name}",
+          "${local.logs_log_group_arn_prefix}${aws_cloudwatch_log_group.waf_log_group.name}:*"
         ]
       },
       # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
@@ -119,18 +119,22 @@ resource "aws_lambda_function" "ip_manager" {
       REPEAT_OFFENDERS_IP_SET_NAME = aws_wafv2_ip_set.repeat_offenders.name
       HEAVY_OFFENDERS_IP_SET_NAME  = aws_wafv2_ip_set.heavy_offenders.name
       IP_TTL_HOURS                 = tostring(var.ip_ttl_hours)
+      WAF_LOG_GROUP_NAME           = aws_cloudwatch_log_group.waf_log_group.name
     }
   }
 
   tags = {
     Name = "fail2ban-ip-manager"
   }
+
+  # Lambda による無期限保持ロググループの自動作成を防ぐため、先にロググループを作成する
+  depends_on = [aws_cloudwatch_log_group.ip_manager_logs]
 }
 
 # CloudWatch Log Group for Lambda
 resource "aws_cloudwatch_log_group" "ip_manager_logs" {
   name              = "/aws/lambda/fail2ban-ip-manager"
-  retention_in_days = 14
+  retention_in_days = 90
 
   tags = {
     Name = "fail2ban-ip-manager-logs"

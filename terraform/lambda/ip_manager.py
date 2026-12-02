@@ -31,7 +31,8 @@ REPEAT_OFFENDERS_IP_SET_NAME = os.environ["REPEAT_OFFENDERS_IP_SET_NAME"]
 HEAVY_OFFENDERS_IP_SET_NAME = os.environ["HEAVY_OFFENDERS_IP_SET_NAME"]
 IP_TTL_HOURS = int(os.environ.get("IP_TTL_HOURS", "24"))
 SCOPE = "CLOUDFRONT"
-LOG_GROUP = "/aws/wafv2/fail2ban"
+# WAFログの出力先ロググループ(AWS WAF の命名規則により "aws-waf-logs-" で始まる)
+LOG_GROUP = os.environ.get("WAF_LOG_GROUP_NAME", "aws-waf-logs-fail2ban")
 
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
