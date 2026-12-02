@@ -9,7 +9,15 @@
 #   3. IP Manager ロールで logs:StartQuery / logs:GetQueryResults が
 #      WAF ロググループの Log Group ARN (":*" なし) に対して許可されるか (IAM ポリシーシミュレーター)
 #   4. Lambda ロググループ (/aws/lambda/...) の存在と保持期間
+#      (Slack / Teams 通知はロググループが無い場合、Lambda 関数があれば FAIL、無ければ SKIP)
 #   5. WAF の Logging Configuration の出力先が WAF ロググループであること
+#
+# 注意:
+#   - Lambda の環境変数は get-function-configuration で全件取得されるが、
+#     --query でクライアント側で WAF_LOG_GROUP_NAME のみを抽出して表示する (他の値は表示しない)
+#   - wafv2 list-web-acls のページネーション (NextMarker) には対応していない。
+#     Web ACL が 100 件を超える環境では、2 ページ目以降の Web ACL を取りこぼす
+#   - AWS CLI のエラーメッセージは 12 桁のアカウントIDを伏せて表示する
 #
 # 使い方:
 #   AWS_REGION=us-east-1 AWS_PROFILE=my-profile ./scripts/verify-post-deploy.sh
@@ -43,6 +51,8 @@ IP_MANAGER_FUNCTION="fail2ban-ip-manager"
 IP_MANAGER_LOG_GROUP="/aws/lambda/fail2ban-ip-manager"
 SLACK_LOG_GROUP="/aws/lambda/waf-slack-notifier"
 TEAMS_LOG_GROUP="/aws/lambda/waf-teams-notifier"
+SLACK_FUNCTION="waf-slack-notifier"
+TEAMS_FUNCTION="waf-teams-notifier"
 # CLOUDFRONT スコープの WAF は us-east-1 でのみ操作可能
 WAF_REGION="us-east-1"
 WEB_ACL_NAME_KEYWORD="fail2ban"
@@ -72,7 +82,13 @@ info() {
 }
 
 show_help() {
-    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+    # 2 行目から最初の非コメント行の直前までを表示する
+    awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+}
+
+# 12 桁のアカウントIDを伏せる (AWS CLI のエラーメッセージ表示用)
+redact() {
+    printf '%s' "$*" | sed -E 's/[0-9]{12}/************/g'
 }
 
 check_prerequisites() {
@@ -98,10 +114,11 @@ check_prerequisites() {
 
 # ロググループの存在と保持期間を確認する
 #   $1: ロググループ名
-#   $2: 存在しない場合に SKIP とするなら "optional"
+#   $2: ロググループが無い場合に Lambda 関数の有無で FAIL / SKIP を判定するなら、
+#       その Lambda 関数名 (省略時はロググループ必須)
 check_log_group() {
     local name="$1"
-    local mode="${2:-required}"
+    local function_name="${2:-}"
     local result retention
 
     # 前方一致検索の結果から完全一致のみ抽出する
@@ -110,13 +127,13 @@ check_log_group() {
         --log-group-name-prefix "$name" \
         --query "logGroups[?logGroupName=='${name}'].[logGroupName, to_string(retentionInDays)]" \
         --output text 2>&1); then
-        fail "${name}: describe-log-groups failed: ${result}"
+        fail "${name}: describe-log-groups failed: $(redact "$result")"
         return
     fi
 
     if [ -z "$result" ]; then
-        if [ "$mode" = "optional" ]; then
-            skip "${name}: log group not found (not deployed)"
+        if [ -n "$function_name" ]; then
+            check_function_without_log_group "$name" "$function_name"
         else
             fail "${name}: log group not found"
         fi
@@ -131,6 +148,28 @@ check_log_group() {
     fi
 }
 
+# ロググループが無い場合に、対応する Lambda 関数の有無を確認する
+#   関数あり => FAIL (logs:CreateLogGroup 削除により Lambda がログを書けない状態)
+#   関数なし => SKIP (未デプロイ)
+#   $1: ロググループ名, $2: Lambda 関数名
+check_function_without_log_group() {
+    local name="$1"
+    local function_name="$2"
+    local result
+
+    if result=$(aws lambda get-function-configuration \
+        --region "$AWS_REGION" \
+        --function-name "$function_name" \
+        --query 'FunctionName' \
+        --output text 2>&1); then
+        fail "${name}: log group not found, but function ${function_name} exists (Lambda cannot write logs without logs:CreateLogGroup)"
+    elif [[ "$result" == *ResourceNotFoundException* ]]; then
+        skip "${name}: log group not found and function ${function_name} not found (not deployed)"
+    else
+        fail "${name}: log group not found, and get-function-configuration for ${function_name} failed: $(redact "$result")"
+    fi
+}
+
 # 1. WAF ロググループ
 check_waf_log_group() {
     info "1. WAF log group"
@@ -138,7 +177,9 @@ check_waf_log_group() {
     echo ""
 }
 
-# 2. IP Manager Lambda の環境変数 (WAF_LOG_GROUP_NAME のみ取得し、他の値は取得・表示しない)
+# 2. IP Manager Lambda の環境変数
+#    get-function-configuration は全環境変数を取得するが、--query でクライアント側で
+#    WAF_LOG_GROUP_NAME のみを抽出して表示する (他の値は表示しない)
 check_ip_manager_env() {
     info "2. IP Manager Lambda environment (WAF_LOG_GROUP_NAME)"
     local value
@@ -148,7 +189,7 @@ check_ip_manager_env() {
         --function-name "$IP_MANAGER_FUNCTION" \
         --query 'Environment.Variables.WAF_LOG_GROUP_NAME' \
         --output text 2>&1); then
-        fail "${IP_MANAGER_FUNCTION}: get-function-configuration failed: ${value}"
+        fail "${IP_MANAGER_FUNCTION}: get-function-configuration failed: $(redact "$value")"
         echo ""
         return
     fi
@@ -167,6 +208,7 @@ check_ip_manager_env() {
 check_ip_manager_query_permission() {
     info "3. IP Manager role: logs:StartQuery / logs:GetQueryResults (IAM policy simulator)"
     local role_arn resource_arn result action decision
+    local seen_start_query=0 seen_get_query_results=0
 
     if ! role_arn=$(aws lambda get-function-configuration \
         --region "$AWS_REGION" \
@@ -187,19 +229,38 @@ check_ip_manager_query_permission() {
         --resource-arns "$resource_arn" \
         --query 'EvaluationResults[].[EvalActionName, EvalDecision]' \
         --output text 2>&1); then
-        fail "simulate-principal-policy failed: ${result}"
+        fail "simulate-principal-policy failed: $(redact "$result")"
+        echo ""
+        return
+    fi
+
+    # 評価結果が 0 件の場合は確認できていないため FAIL
+    if [ -z "$result" ] || [ "$result" = "None" ]; then
+        fail "simulate-principal-policy returned no evaluation results"
         echo ""
         return
     fi
 
     while IFS=$'\t' read -r action decision; do
         [ -z "$action" ] && continue
+        case "$action" in
+            logs:StartQuery) seen_start_query=1 ;;
+            logs:GetQueryResults) seen_get_query_results=1 ;;
+        esac
         if [ "$decision" = "allowed" ]; then
             pass "${action} on log-group:${WAF_LOG_GROUP_NAME} => ${decision}"
         else
             fail "${action} on log-group:${WAF_LOG_GROUP_NAME} => ${decision}"
         fi
     done <<< "$result"
+
+    # 期待する 2 アクションが両方とも評価結果に含まれていることを確認
+    if [ "$seen_start_query" -eq 0 ]; then
+        fail "logs:StartQuery is missing from simulate-principal-policy results"
+    fi
+    if [ "$seen_get_query_results" -eq 0 ]; then
+        fail "logs:GetQueryResults is missing from simulate-principal-policy results"
+    fi
     echo ""
 }
 
@@ -207,9 +268,10 @@ check_ip_manager_query_permission() {
 check_lambda_log_groups() {
     info "4. Lambda log groups"
     check_log_group "$IP_MANAGER_LOG_GROUP"
-    # 通知 Lambda は Webhook 未設定時はデプロイされないため、存在しなければ SKIP
-    check_log_group "$SLACK_LOG_GROUP" optional
-    check_log_group "$TEAMS_LOG_GROUP" optional
+    # 通知 Lambda は Webhook 未設定時はデプロイされない。
+    # ロググループが無い場合、関数があれば FAIL、関数も無ければ SKIP
+    check_log_group "$SLACK_LOG_GROUP" "$SLACK_FUNCTION"
+    check_log_group "$TEAMS_LOG_GROUP" "$TEAMS_FUNCTION"
     echo ""
 }
 
@@ -218,12 +280,14 @@ check_waf_logging_configuration() {
     info "5. WAF logging configuration (scope: CLOUDFRONT, region: ${WAF_REGION})"
     local acls name arn result found=0 matched=0
 
+    # 注意: list-web-acls のページネーション (NextMarker) には未対応。100 件を超える Web ACL は取りこぼす
+
     if ! acls=$(aws wafv2 list-web-acls \
         --scope CLOUDFRONT \
         --region "$WAF_REGION" \
         --query "WebACLs[?contains(Name, '${WEB_ACL_NAME_KEYWORD}')].[Name, ARN]" \
         --output text 2>&1); then
-        fail "list-web-acls failed: ${acls}"
+        fail "list-web-acls failed: $(redact "$acls")"
         echo ""
         return
     fi
@@ -245,7 +309,7 @@ check_waf_logging_configuration() {
             if [[ "$result" == *WAFNonexistentItemException* ]]; then
                 echo "       ${name}: logging configuration not set"
             else
-                fail "${name}: get-logging-configuration failed: ${result}"
+                fail "${name}: get-logging-configuration failed: $(redact "$result")"
             fi
             continue
         fi

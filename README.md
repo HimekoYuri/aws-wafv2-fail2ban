@@ -75,15 +75,22 @@ aws logs create-export-task \
 aws logs describe-export-tasks --task-id <上記で返された taskId>
 
 # 既存ロググループを削除 (衝突しているものだけ。ログは復元できません)
+# ※ 削除したら間を空けずに、直後のスタック更新を実行してください
 aws logs delete-log-group --log-group-name /aws/lambda/fail2ban-ip-manager
 aws logs delete-log-group --log-group-name /aws/lambda/waf-slack-notifier
 aws logs delete-log-group --log-group-name /aws/lambda/waf-teams-notifier
 
-# スタック更新
+# スタック更新 (削除の直後に実行する)
 cd cloudformation && ./deploy.sh
 ```
 
-> 削除からスタック更新完了までの間に Lambda が実行されると、そのログは出力されません (`logs:CreateLogGroup` を付与していないため自動作成もされません)。
+> **注意: 削除してもスタック更新が完了するまでは、Lambda によるロググループの自動作成が起こり得ます。**
+> スタック更新が完了するまでは、既存の (旧) Lambda 実行ロールに `logs:CreateLogGroup` が残っています。そのため、削除後に Lambda が1回でも実行されると、保持期間なし (無期限) でロググループが再作成され、スタック更新が再び `... already exists` で衝突します。
+>
+> - ロググループの削除は、スタック更新 (`./deploy.sh` / `aws cloudformation update-stack`) の**直前**に行い、削除の直後にスタック更新を実行してください
+> - Lambda (IP Manager / Slack / Teams 通知) は CloudWatch アラーム → SNS 経由で起動されます。攻撃検知などでアラームが発報し、Lambda が実行されうる間は作業を避けてください
+> - それでも再作成されて衝突した場合は、もう一度ロググループを削除してから、すぐにスタック更新を再実行してください
+> - スタック更新完了後は `logs:CreateLogGroup` が削除されるため、自動作成は起こりません (代わりに、ロググループが無いと Lambda はログを出力できません)
 
 **案B: 既存ログを残す場合 — リソースインポートでスタックに取り込む**
 
@@ -267,10 +274,12 @@ AWS_REGION=us-east-1 ./scripts/verify-post-deploy.sh
 確認内容 (各項目を PASS / FAIL / SKIP で表示し、FAIL が1件でもあれば終了コード 1):
 
 1. WAF ロググループ `aws-waf-logs-fail2ban` の存在と保持期間 (`retentionInDays`)
-2. IP Manager Lambda (`fail2ban-ip-manager`) の環境変数 `WAF_LOG_GROUP_NAME` が `aws-waf-logs-fail2ban` であること (他の環境変数の値は取得・表示しません)
+2. IP Manager Lambda (`fail2ban-ip-manager`) の環境変数 `WAF_LOG_GROUP_NAME` が `aws-waf-logs-fail2ban` であること (`get-function-configuration` は全環境変数を取得しますが、`--query` でクライアント側で `WAF_LOG_GROUP_NAME` のみを抽出して表示します。他の値は表示しません)
 3. IP Manager の実行ロールで `logs:StartQuery` / `logs:GetQueryResults` が、WAF ロググループの Log Group ARN (`...:log-group:aws-waf-logs-fail2ban`、`:*` なし) に対して `allowed` になること (`aws iam simulate-principal-policy`)
-4. Lambda ロググループ (`/aws/lambda/fail2ban-ip-manager`, `/aws/lambda/waf-slack-notifier`, `/aws/lambda/waf-teams-notifier`) の存在と保持期間。Slack/Teams は存在しなければ SKIP (未デプロイ扱い)
-5. 名前に `fail2ban` を含む Web ACL (CLOUDFRONT スコープ) の Logging Configuration の出力先が `aws-waf-logs-fail2ban` であること (Web ACL が見つからなければ SKIP)
+4. Lambda ロググループ (`/aws/lambda/fail2ban-ip-manager`, `/aws/lambda/waf-slack-notifier`, `/aws/lambda/waf-teams-notifier`) の存在と保持期間。Slack/Teams はロググループが無い場合、対応する Lambda 関数 (`waf-slack-notifier` / `waf-teams-notifier`) の有無を確認し、関数があるのにロググループが無ければ FAIL (`logs:CreateLogGroup` 削除により Lambda がログを書けない状態)、関数も無ければ SKIP (未デプロイ扱い)
+5. 名前に `fail2ban` を含む Web ACL (CLOUDFRONT スコープ) の Logging Configuration の出力先が `aws-waf-logs-fail2ban` であること (Web ACL が見つからなければ SKIP。`list-web-acls` のページネーションには未対応のため、Web ACL が100件を超える環境では取りこぼす可能性があります)
+
+- AWS CLI のエラーメッセージを表示する際は、12桁のアカウントIDを `************` に伏せて表示します
 
 - 実行には `sts:GetCallerIdentity`, `logs:DescribeLogGroups`, `lambda:GetFunctionConfiguration`, `iam:SimulatePrincipalPolicy`, `wafv2:ListWebACLs`, `wafv2:GetLoggingConfiguration` の読み取り権限が必要です
 - 2027-04-26 の認可変更後も `logs:StartQuery` が通るかは、項目3の simulate で事前に確認できます。実際のクエリ実行は、WAF ログが出力されてから CloudWatch Logs Insights (または IP Manager Lambda の実行ログ) で確認してください
