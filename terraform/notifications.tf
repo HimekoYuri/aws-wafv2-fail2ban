@@ -83,7 +83,7 @@ resource "aws_lambda_function" "slack_notifier" {
 resource "aws_cloudwatch_log_group" "slack_notifier_logs" {
   count             = var.slack_webhook_url != "" ? 1 : 0
   name              = "/aws/lambda/waf-slack-notifier"
-  retention_in_days = 90
+  retention_in_days = 30
 
   tags = {
     Name = "waf-slack-notifier-logs"
@@ -212,7 +212,7 @@ resource "aws_lambda_function" "teams_notifier" {
 resource "aws_cloudwatch_log_group" "teams_notifier_logs" {
   count             = var.teams_webhook_url != "" ? 1 : 0
   name              = "/aws/lambda/waf-teams-notifier"
-  retention_in_days = 90
+  retention_in_days = 30
 
   tags = {
     Name = "waf-teams-notifier-logs"

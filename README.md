@@ -19,7 +19,7 @@ AWS WAFv2を使用してfail2banのような機能を実現し、CloudFront + S3
   - 対象: 各Lambda自身のロググループ (`/aws/lambda/fail2ban-ip-manager`, `/aws/lambda/waf-slack-notifier`, `/aws/lambda/waf-teams-notifier`)、および IP Manager のクエリ対象 `aws-waf-logs-fail2ban`
 - WAFログ用ロググループ名を AWS WAF の命名規則 (`aws-waf-logs-` で始まる) に合わせて `aws-waf-logs-fail2ban` に変更
   - IP Manager Lambda はクエリ対象ロググループ名を環境変数 `WAF_LOG_GROUP_NAME` から取得 (未設定時のデフォルトは `aws-waf-logs-fail2ban`)
-- 各Lambdaのロググループ (`/aws/lambda/...`) を IaC 管理とし、保持期間を 90 日(3か月)に設定。WAFログ用ロググループも 30 日から 90 日に変更
+- Lambda のロググループ (`/aws/lambda/...`) を IaC 管理に。これまで保持期間が無期限だった通知 Lambda (Slack/Teams) と、CloudFormation の IP Manager は 30 日に設定。既存の設定(WAFログ 30 日、Terraform の IP Manager 14 日)は変更なし
   - Lambda が初回実行時に「無期限保持」のロググループを自動作成しないよう、ロググループを Lambda より先に作成 (Terraform: `depends_on` / CloudFormation: `DependsOn`)
 - **2027-04-26 の CloudWatch Logs 認可変更への対応**
   - 2027-04-26 以降、ロググループ系アクション (`logs:CreateLogGroup`, `logs:StartQuery`, `logs:GetQueryResults` 等) は Log Group ARN (`...:log-group:NAME`) でのみ認可され、Log Stream ARN (`...:log-group:NAME:*`) では認可されなくなります

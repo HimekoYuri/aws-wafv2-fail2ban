@@ -134,7 +134,7 @@ resource "aws_lambda_function" "ip_manager" {
 # CloudWatch Log Group for Lambda
 resource "aws_cloudwatch_log_group" "ip_manager_logs" {
   name              = "/aws/lambda/fail2ban-ip-manager"
-  retention_in_days = 90
+  retention_in_days = 14
 
   tags = {
     Name = "fail2ban-ip-manager-logs"

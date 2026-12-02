@@ -144,7 +144,7 @@ resource "aws_wafv2_web_acl" "fail2ban_acl" {
 # AWS WAF の出力先ロググループ名は "aws-waf-logs-" で始まる必要がある
 resource "aws_cloudwatch_log_group" "waf_log_group" {
   name              = "aws-waf-logs-fail2ban"
-  retention_in_days = 90
+  retention_in_days = 30
 
   tags = {
     Name = "fail2ban-waf-logs"
