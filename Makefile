@@ -1,4 +1,4 @@
-.PHONY: help init plan apply destroy validate fmt test clean
+.PHONY: help init plan apply destroy validate fmt test verify clean
 
 # Default target
 help:
@@ -12,6 +12,7 @@ help:
 	@echo "  apply     - Apply Terraform configuration"
 	@echo "  destroy   - Destroy Terraform resources"
 	@echo "  test      - Run all tests"
+	@echo "  verify    - Verify deployed resources (read-only)"
 	@echo "  clean     - Clean temporary files"
 
 # Terraform operations
@@ -43,6 +44,11 @@ destroy:
 test:
 	@echo "🧪 Running tests..."
 	./scripts/test.sh
+
+# Post-deploy verification (read-only)
+verify:
+	@echo "🔎 Verifying deployed resources..."
+	./scripts/verify-post-deploy.sh
 
 # Cleanup
 clean:
