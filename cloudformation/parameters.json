@@ -41,7 +41,7 @@
   },
   {
     "ParameterKey": "LambdaPythonRuntime",
-    "ParameterValue": "python3.13"
+    "ParameterValue": "python3.14"
   },
   {
     "ParameterKey": "IpTtlHours",

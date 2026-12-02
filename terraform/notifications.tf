@@ -74,6 +74,20 @@ resource "aws_lambda_function" "slack_notifier" {
   tags = {
     Name = "waf-slack-notifier"
   }
+
+  # Lambda による無期限保持ロググループの自動作成を防ぐため、先にロググループを作成する
+  depends_on = [aws_cloudwatch_log_group.slack_notifier_logs]
+}
+
+# CloudWatch Log Group for Slack Notifier Lambda
+resource "aws_cloudwatch_log_group" "slack_notifier_logs" {
+  count             = var.slack_webhook_url != "" ? 1 : 0
+  name              = "/aws/lambda/waf-slack-notifier"
+  retention_in_days = 30
+
+  tags = {
+    Name = "waf-slack-notifier-logs"
+  }
 }
 
 resource "aws_iam_role" "lambda_role" {
@@ -106,14 +120,25 @@ resource "aws_iam_role_policy" "lambda_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
       {
+        Sid    = "CloudWatchLogsLogGroup"
+        Effect = "Allow"
+        Action = "logs:CreateLogGroup"
+        Resource = [
+          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-slack-notifier",
+          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-slack-notifier:*"
+        ]
+      },
+      # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+      {
+        Sid    = "CloudWatchLogsLogStream"
         Effect = "Allow"
         Action = [
-          "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:*"
+        Resource = "${local.logs_log_group_arn_prefix}/aws/lambda/waf-slack-notifier:*"
       },
       {
         Sid    = "XRayTracing"
@@ -178,6 +203,20 @@ resource "aws_lambda_function" "teams_notifier" {
   tags = {
     Name = "waf-teams-notifier"
   }
+
+  # Lambda による無期限保持ロググループの自動作成を防ぐため、先にロググループを作成する
+  depends_on = [aws_cloudwatch_log_group.teams_notifier_logs]
+}
+
+# CloudWatch Log Group for Teams Notifier Lambda
+resource "aws_cloudwatch_log_group" "teams_notifier_logs" {
+  count             = var.teams_webhook_url != "" ? 1 : 0
+  name              = "/aws/lambda/waf-teams-notifier"
+  retention_in_days = 30
+
+  tags = {
+    Name = "waf-teams-notifier-logs"
+  }
 }
 
 resource "aws_iam_role" "teams_lambda_role" {
@@ -210,14 +249,25 @@ resource "aws_iam_role_policy" "teams_lambda_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
       {
+        Sid    = "CloudWatchLogsLogGroup"
+        Effect = "Allow"
+        Action = "logs:CreateLogGroup"
+        Resource = [
+          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-teams-notifier",
+          "${local.logs_log_group_arn_prefix}/aws/lambda/waf-teams-notifier:*"
+        ]
+      },
+      # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+      {
+        Sid    = "CloudWatchLogsLogStream"
         Effect = "Allow"
         Action = [
-          "logs:CreateLogGroup",
           "logs:CreateLogStream",
           "logs:PutLogEvents"
         ]
-        Resource = "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:*"
+        Resource = "${local.logs_log_group_arn_prefix}/aws/lambda/waf-teams-notifier:*"
       },
       {
         Sid    = "XRayTracing"

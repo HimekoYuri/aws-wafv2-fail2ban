@@ -25,7 +25,7 @@
 
 4. **インフラ最新化**
    - Terraform >= 1.6 / AWS Provider ~> 5.80
-   - Lambda Python 3.13 + 型ヒント
+   - Lambda Python 3.14 + 型ヒント (2026年12月更新: デフォルトを 3.13 → 3.14 に変更)
    - Teams Adaptive Card形式
    - IP TTL自動期限切れ
    - rate_based_statement構文修正

@@ -80,7 +80,7 @@ resource "aws_wafv2_web_acl" "fail2ban_advanced_acl" {
     action {
       block {
         custom_response {
-          response_code = 403
+          response_code            = 403
           custom_response_body_key = "blocked"
         }
       }
@@ -158,7 +158,7 @@ resource "aws_wafv2_web_acl" "fail2ban_advanced_acl" {
     action {
       block {
         custom_response {
-          response_code = 403
+          response_code            = 403
           custom_response_body_key = "blocked"
         }
       }
@@ -413,7 +413,7 @@ resource "aws_wafv2_web_acl" "fail2ban_advanced_acl" {
             match_pattern {
               all {}
             }
-            match_scope      = "ALL"
+            match_scope       = "ALL"
             oversize_handling = "MATCH"
           }
         }

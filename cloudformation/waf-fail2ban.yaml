@@ -65,11 +65,12 @@ Parameters:
 
   LambdaPythonRuntime:
     Type: String
-    Default: 'python3.13'
+    Default: 'python3.14'
     AllowedValues:
-      - python3.11
       - python3.12
       - python3.13
+      - python3.14
+      - python3.15
     Description: 'Python runtime for Lambda functions'
 
   IpTtlHours:
@@ -433,10 +434,11 @@ Resources:
           Value: aws-wafv2-fail2ban
 
   # --- Logging ---
+  # AWS WAF の出力先ロググループ名は "aws-waf-logs-" で始まる必要がある
   WAFLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: /aws/wafv2/fail2ban
+      LogGroupName: aws-waf-logs-fail2ban
       RetentionInDays: 30
       Tags:
         - Key: Name
@@ -502,14 +504,26 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Effect: Allow
+              # ロググループ系アクション: 2027-04-26 以降は Log Group ARN でのみ認可されるため、
+              # 移行期間の互換性として Log Group ARN と Log Stream ARN(:*) の両方を列挙する
+              - Sid: CloudWatchLogsLogGroup
+                Effect: Allow
                 Action:
                   - logs:CreateLogGroup
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
                   - logs:StartQuery
                   - logs:GetQueryResults
-                Resource: !Sub 'arn:aws:logs:*:${AWS::AccountId}:*'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager:*'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WAFLogGroup}'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${WAFLogGroup}:*'
+              # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+              - Sid: CloudWatchLogsLogStream
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/fail2ban-ip-manager:*'
               - Effect: Allow
                 Action:
                   - wafv2:GetIPSet
@@ -526,8 +540,19 @@ Resources:
         - Key: Name
           Value: fail2ban-ip-manager-role
 
+  # Lambda による無期限保持ロググループの自動作成を防ぐため、IaC で先に作成する
+  IPManagerLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/fail2ban-ip-manager
+      RetentionInDays: 30
+      Tags:
+        - Key: Name
+          Value: fail2ban-ip-manager-logs
+
   IPManagerFunction:
     Type: AWS::Lambda::Function
+    DependsOn: IPManagerLogGroup
     Properties:
       FunctionName: fail2ban-ip-manager
       Runtime: !Ref LambdaPythonRuntime
@@ -542,6 +567,7 @@ Resources:
           REPEAT_OFFENDERS_IP_SET_NAME: fail2ban-repeat-offenders
           HEAVY_OFFENDERS_IP_SET_NAME: fail2ban-heavy-offenders
           IP_TTL_HOURS: !Ref IpTtlHours
+          WAF_LOG_GROUP_NAME: !Ref WAFLogGroup
       Code:
         ZipFile: |
           import json, os, time, logging, boto3
@@ -554,7 +580,7 @@ Resources:
           logs_client = boto3.client("logs")
 
           SCOPE = "CLOUDFRONT"
-          LOG_GROUP = "/aws/wafv2/fail2ban"
+          LOG_GROUP = os.environ.get("WAF_LOG_GROUP_NAME", "aws-waf-logs-fail2ban")
 
           def handler(event, context):
               for record in event.get("Records", []):
@@ -644,19 +670,38 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Effect: Allow
+              # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
+              - Sid: CloudWatchLogsLogGroup
+                Effect: Allow
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-slack-notifier'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-slack-notifier:*'
+              # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+              - Sid: CloudWatchLogsLogStream
+                Effect: Allow
                 Action:
-                  - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub 'arn:aws:logs:*:${AWS::AccountId}:*'
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-slack-notifier:*'
       Tags:
         - Key: Name
           Value: waf-slack-notifier-role
 
+  SlackNotifierLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasSlackWebhook
+    Properties:
+      LogGroupName: /aws/lambda/waf-slack-notifier
+      RetentionInDays: 30
+      Tags:
+        - Key: Name
+          Value: waf-slack-notifier-logs
+
   SlackNotifierFunction:
     Type: AWS::Lambda::Function
     Condition: HasSlackWebhook
+    DependsOn: SlackNotifierLogGroup
     Properties:
       FunctionName: waf-slack-notifier
       Runtime: !Ref LambdaPythonRuntime
@@ -733,16 +778,35 @@ Resources:
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
-              - Effect: Allow
+              # ロググループ系アクション: 移行期間の互換性として Log Group / Log Stream 両方のARNを列挙
+              - Sid: CloudWatchLogsLogGroup
+                Effect: Allow
+                Action: logs:CreateLogGroup
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier'
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier:*'
+              # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+              - Sid: CloudWatchLogsLogStream
+                Effect: Allow
                 Action:
-                  - logs:CreateLogGroup
                   - logs:CreateLogStream
                   - logs:PutLogEvents
-                Resource: !Sub 'arn:aws:logs:*:${AWS::AccountId}:*'
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/waf-teams-notifier:*'
+
+  TeamsNotifierLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: HasTeamsWebhook
+    Properties:
+      LogGroupName: /aws/lambda/waf-teams-notifier
+      RetentionInDays: 30
+      Tags:
+        - Key: Name
+          Value: waf-teams-notifier-logs
 
   TeamsNotifierFunction:
     Type: AWS::Lambda::Function
     Condition: HasTeamsWebhook
+    DependsOn: TeamsNotifierLogGroup
     Properties:
       FunctionName: waf-teams-notifier
       Runtime: !Ref LambdaPythonRuntime

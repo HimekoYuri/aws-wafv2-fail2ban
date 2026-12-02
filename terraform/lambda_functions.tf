@@ -28,17 +28,32 @@ resource "aws_iam_role_policy" "ip_manager_lambda_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+      # ロググループ系アクション: 2027-04-26 以降は Log Group ARN でのみ認可されるため、
+      # 移行期間の互換性として Log Group ARN と Log Stream ARN(:*) の両方を列挙する
       {
-        Sid    = "CloudWatchLogs"
+        Sid    = "CloudWatchLogsLogGroup"
         Effect = "Allow"
         Action = [
           "logs:CreateLogGroup",
-          "logs:CreateLogStream",
-          "logs:PutLogEvents",
           "logs:StartQuery",
           "logs:GetQueryResults"
         ]
-        Resource = "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:*"
+        Resource = [
+          "${local.logs_log_group_arn_prefix}/aws/lambda/fail2ban-ip-manager",
+          "${local.logs_log_group_arn_prefix}/aws/lambda/fail2ban-ip-manager:*",
+          "${local.logs_log_group_arn_prefix}${aws_cloudwatch_log_group.waf_log_group.name}",
+          "${local.logs_log_group_arn_prefix}${aws_cloudwatch_log_group.waf_log_group.name}:*"
+        ]
+      },
+      # ログストリーム系アクション: Log Stream スコープ(log-group:NAME:*)
+      {
+        Sid    = "CloudWatchLogsLogStream"
+        Effect = "Allow"
+        Action = [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ]
+        Resource = "${local.logs_log_group_arn_prefix}/aws/lambda/fail2ban-ip-manager:*"
       },
       {
         Sid    = "XRayTracing"
@@ -104,12 +119,16 @@ resource "aws_lambda_function" "ip_manager" {
       REPEAT_OFFENDERS_IP_SET_NAME = aws_wafv2_ip_set.repeat_offenders.name
       HEAVY_OFFENDERS_IP_SET_NAME  = aws_wafv2_ip_set.heavy_offenders.name
       IP_TTL_HOURS                 = tostring(var.ip_ttl_hours)
+      WAF_LOG_GROUP_NAME           = aws_cloudwatch_log_group.waf_log_group.name
     }
   }
 
   tags = {
     Name = "fail2ban-ip-manager"
   }
+
+  # Lambda による無期限保持ロググループの自動作成を防ぐため、先にロググループを作成する
+  depends_on = [aws_cloudwatch_log_group.ip_manager_logs]
 }
 
 # CloudWatch Log Group for Lambda
